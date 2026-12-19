@@ -29,23 +29,26 @@ for (const stage of ['storage','record','guestbook','heic','double-click']) test
  assert.deepEqual(stored,['a','b']);assert.deepEqual(recorded,['a','b']);assert.deepEqual(messages,['b']);assert.deepEqual(redirects,['gallery'])
 })
 
-test('13 photos: retry transient storage errors once and never retry policy rejection', async () => {
-  const files = Array.from({length:13}, (_,i)=>({name:String(i)+'.jpg',type:'image/jpeg'}))
-  for (const mode of ['network','503','policy','persistent']) {
-    const attempts=[], messages=[], records=[]
+test('19 photos: continue after item 2, retry safely, stop on policy rejection', async () => {
+  const files = Array.from({length:19}, (_,i)=>({name:String(i)+'.jpg',type:'image/jpeg'}))
+  for (const mode of ['network','503','policy','persistent','read','last-round']) {
+    const attempts=[], messages=[], records=[], delays=[], linked=[]
+    let recovered=false
     const noop=()=>{}
     const ctx={
       acceptedFiles:files, uploadBusy:{current:false}, uploadProgress:{current:new WeakMap()},
       uploading:false,eventMissing:false,guidanceAccepted:true,resolvedEventId:'demo',
-      guestbookEnabled:false,selectedGuestbookPhotoIndex:-1,setUploading:noop,setMessage:m=>messages.push(m),
+      guestbookEnabled:true,selectedGuestbookPhotoIndex:1,guestName:'guest',guestMessage:'test',limitGuestMessage:s=>s,
+      setTimeout:(fn,ms)=>{delays.push(ms);fn()},createUploadLinkedGuestbookEntry:async p=>linked.push(p.relatedUploadId),setUploading:noop,setMessage:m=>messages.push(m),
       t:{upload:{uploadFailedFallback:'Failed'}},locale:'tr',
       process:{env:{NEXT_PUBLIC_SUPABASE_URL:'test'}},BUCKET_NAME:'test',
       supabase:{storage:{from:()=>({upload:async (path,file,options)=>{
         assert.equal(options.upsert,false)
         attempts.push(path)
         if(mode==='policy')return {error:{statusCode:'403', message:'row-level security private-detail'}}
-        if(mode==='persistent'||(mode==='network'&&attempts.length===1))throw new TypeError('Failed to fetch')
-        if(mode==='503'&&attempts.length===1)return {error:{statusCode:'503'}}
+        const n=attempts.filter(x=>x==='1.jpg').length
+        if(path==='1.jpg'&&!recovered&&(mode==='persistent'||(mode==='network'&&n===1)||(mode==='last-round'&&n<4)))throw new TypeError('Failed to fetch')
+        if(mode==='503'&&path==='1.jpg'&&n===1)return {error:{statusCode:'503'}}
         return {}
       }})}},
       getMediaKind:()=>'photo',getPreparedPhotoForUpload:async f=>f,
@@ -53,18 +56,31 @@ test('13 photos: retry transient storage errors once and never retry policy reje
       getPublicFileUrl:noop,createUploadRecord:async p=>{records.push(p.shareCode);return {id:p.fileName}},
       resetGuestbookFields:noop,resetSelection:noop,window:{location:{assign:noop}},galleryUrl:'gallery',console:{error:noop},
     }
+    if(mode==='read')files[1].arrayBuffer=async()=>{if(!recovered)throw new Error('unreadable');return new ArrayBuffer(16)}
+    else delete files[1].arrayBuffer
     const run=Function(...Object.keys(ctx),handler+';return handleUpload')(...Object.values(ctx))
     await run()
-    if(mode==='policy'||mode==='persistent'){
-      assert.equal(attempts.length,mode==='policy'?1:2)
+    if(mode==='policy'){
+      assert.equal(attempts.length,1)
       assert.equal(records.length,0)
-      assert.ok(messages.at(-1).includes(mode==='policy'?'(1/13) [POLICY]':'(1/13) [NETWORK]'))
+      assert.ok(messages.at(-1).includes('#1 [POLICY]'))
       assert.ok(!messages.at(-1).includes('private-detail'))
-    } else {
-      assert.equal(attempts.length,14)
-      assert.equal(attempts[0],attempts[1])
-      assert.equal(new Set(records).size,13)
-      assert.ok(records.every(s=>/^p-[a-f0-9]{32}$/.test(s)))
+      continue
     }
+    if(mode==='persistent'||mode==='read'){
+      assert.equal(records.length,18)
+      assert.deepEqual(linked,[])
+      assert.ok(messages.at(-1).includes('Kaydedilen: 18/19 · Başarısız: 1'))
+      assert.ok(messages.at(-1).includes(mode==='read'?'#2 [PREPARE]':'#2 [NETWORK]'))
+      recovered=true
+      await run()
+    }
+    assert.deepEqual(delays,mode==='read'?[]:mode==='persistent'||mode==='last-round'?[1000,3000,7000]:[1000])
+    assert.equal(new Set(records).size,19)
+    assert.equal(records.length,19)
+    assert.deepEqual(linked,['1.jpg'])
+    assert.ok(records.every(s=>/^p-[a-f0-9]{32}$/.test(s)))
+    assert.equal(attempts.at(-1),'1.jpg')
+    assert.ok(messages.at(-1).startsWith('100%'))
   }
 })

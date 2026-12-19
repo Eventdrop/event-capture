@@ -208,6 +208,7 @@ export default function Page() {
     storagePath: string
     mimeType: string
     shareCode: string
+    stored: boolean
     id?: string
   }>())
   const uploadBusy = useRef(false)
@@ -685,167 +686,125 @@ export default function Page() {
       selectedGuestbookPhotoIndex >= 0
         ? acceptedFiles[selectedGuestbookPhotoIndex] || null
         : null
-    let firstSuccessfulUploadId = ''
-    let selectedGuestbookUploadId = ''
-    let heicConversionFailures = 0
-    let stage: 'connect' | 'prepare' | 'transfer' | 'record' | 'guestbook' = 'connect'
-    let position = 0
-    let transferCode = ''
-
+    const [saved, failed, retry, keep, notSent, pending] = ({
+      tr: ['Kaydedilen', 'Başarısız', 'Yeniden deneniyor', 'Seçimi temizlemeden yükleme düğmesine tekrar bas. Kaydedilenler atlanacak.', 'Anı defteri mesajı henüz gönderilmedi.', 'Bekleyen'],
+      nl: ['Opgeslagen', 'Mislukt', 'Opnieuw proberen', 'Klik nogmaals op uploaden met dezelfde selectie. Opgeslagen foto’s worden overgeslagen.', 'Het gastenboekbericht is nog niet verstuurd.', 'In afwachting'],
+      en: ['Saved', 'Failed', 'Retrying', 'Tap upload again without clearing the selection. Saved photos will be skipped.', 'The guestbook message has not been sent yet.', 'Pending'],
+      de: ['Gespeichert', 'Fehlgeschlagen', 'Neuer Versuch', 'Mit derselben Auswahl erneut hochladen. Gespeicherte Fotos werden übersprungen.', 'Die Nachricht wurde noch nicht gesendet.', 'Ausstehend'],
+      fr: ['Enregistrées', 'Échecs', 'Nouvel essai', 'Relancez l’envoi sans effacer la sélection. Les photos enregistrées seront ignorées.', 'Le message du livre d’or n’a pas encore été envoyé.', 'En attente'],
+    })[locale]
+    const total = acceptedFiles.length
+    const savedId = (file: File) => {
+      const row = uploadProgress.current.get(file)
+      return row?.eventId === resolvedEventId ? row.id : undefined
+    }
+    const failures = new Map<number, string>()
+    const summary = () => {
+      const count = acceptedFiles.filter(savedId).length
+      const waiting = total - count - failures.size
+      return `${Math.floor(count * 100 / total)}% · ${saved}: ${count}/${total} · ${failed}: ${failures.size}` +
+        (waiting ? ` · ${pending}: ${waiting}` : '')
+    }
     uploadBusy.current = true
     setUploading(true)
-    setMessage(t.upload.uploadInProgress)
-
+    let postingMessage = false
     try {
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-
-      if (!supabaseUrl) {
-        throw new Error(t.upload.uploadEnvironmentError)
-      }
-
-      for (const file of acceptedFiles) {
-        position += 1
-        stage = 'prepare'
-        const mediaType = getMediaKind(file)
-
-        if (!mediaType) continue
-
-        setMessage(`${t.upload.uploadInProgress} ${file.name}`)
-
-        let progress = uploadProgress.current.get(file)
-        if (!progress || progress.eventId !== resolvedEventId) {
-          let uploadFile: File
-
+      if (!supabaseUrl) throw new Error(t.upload.uploadEnvironmentError)
+      const eventId = resolvedEventId
+      const delays = [0, 1000, 3000, 7000]
+      let queue = acceptedFiles.map((_, i) => i).filter(i => !savedId(acceptedFiles[i]))
+      // Retry only transient storage failures, after the other photos have had a turn.
+      for (const [round, wait] of delays.entries()) {
+        if (!queue.length) break
+        if (wait) {
+          setMessage(`${summary()} · ${retry} (${round}/${delays.length - 1})`)
+          await new Promise(resolve => setTimeout(resolve, wait))
+        }
+        const again: number[] = []
+        for (const index of queue) {
+          const file = acceptedFiles[index]
+          failures.delete(index)
+          setMessage(`${summary()} · ${round ? retry : t.upload.uploadInProgress} (${index + 1}/${total})`)
+          let stage = 'PREPARE'
           try {
-            uploadFile = await getPreparedPhotoForUpload(file)
-          } catch (error) {
-            if (!isHeicPhoto(file)) throw error
-
-            heicConversionFailures += 1
-            console.error('HEIC/HEIF conversion failed', error)
-            continue
-          }
-          const now = new Date()
-          const { fileName, storagePath } = buildStoragePath(uploadFile, now)
-
-          // Keep the storage key compatible with existing album folders.
-          // Public links get an independent identifier, stable across DB retries.
-          const shareCode = 'p-' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
-            byte => byte.toString(16).padStart(2, '0')).join('')
-          const mimeType = uploadFile.type || ''
-          stage = 'transfer'
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              const { error } = await supabase.storage
-                .from(BUCKET_NAME)
-                .upload(storagePath, uploadFile, {
-                  cacheControl: '3600',
-                  upsert: false,
-                  contentType: mimeType || undefined,
-                })
+            const mediaType = getMediaKind(file)
+            if (!mediaType) throw new Error('Unsupported file')
+            let progress = uploadProgress.current.get(file)
+            if (progress?.eventId !== eventId || !progress.stored) {
+              const uploadFile = await getPreparedPhotoForUpload(file)
+              // Read one original at a time so a mobile file provider read failure
+              // can be distinguished from an HTTP transfer failure.
+              const body = uploadFile === file && typeof file.arrayBuffer === 'function'
+                ? new Blob([await file.arrayBuffer()], { type: file.type })
+                : uploadFile
+              if (body.size === 0) throw new Error('Empty file')
+              if (!progress || progress.eventId !== eventId) {
+                const { fileName, storagePath } = buildStoragePath(uploadFile, new Date())
+                const shareCode = 'p-' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                  byte => byte.toString(16).padStart(2, '0')).join('')
+                progress = { eventId, fileName, storagePath, mimeType: uploadFile.type || '', shareCode, stored: false }
+                uploadProgress.current.set(file, progress)
+              }
+              stage = 'STORAGE'
+              const { error } = await supabase.storage.from(BUCKET_NAME).upload(progress.storagePath, body, {
+                cacheControl: '3600', upsert: false, contentType: progress.mimeType || undefined,
+              })
               if (error) throw error
-              transferCode = ''
+              progress.stored = true
+            }
+            stage = 'RECORD'
+            const { fileName, storagePath, mimeType, shareCode } = progress
+            const record = await createUploadRecord({
+              eventId, fileName, storagePath, mimeType, shareCode, mediaType, guestMessage: null,
+              fileUrl: getPublicFileUrl(supabaseUrl, BUCKET_NAME, storagePath),
+            })
+            if (!record?.id) throw new Error('Missing upload confirmation')
+            progress.id = record.id
+          } catch (failure) {
+            const err = failure as { status?: number; statusCode?: string; message?: string; originalError?: { message?: string } }
+            const status = Number(err?.statusCode || err?.status)
+            const detail = String(err?.originalError?.message || err?.message || '')
+            const network = /failed to fetch|networkerror|network request failed|load failed|timeout/i.test(detail)
+            const code = stage !== 'STORAGE' ? stage
+              : /row.level security|permission denied/i.test(detail) ? 'POLICY'
+              : /invalid (key|path)/i.test(detail) ? 'PATH'
+              : /mime|content.type/i.test(detail) ? 'TYPE'
+              : /already exists|duplicate/i.test(detail) ? 'EXISTS'
+              : status >= 400 && status < 600 ? 'HTTP ' + status
+              : network ? 'NETWORK' : 'STORAGE'
+            failures.set(index, code)
+            if (code === 'POLICY' || [401, 403, 429].includes(status)) {
+              again.length = 0
               break
-            } catch (failure) {
-              const err = failure as { status?: number; statusCode?: string; message?: string; originalError?: { message?: string } }
-              const status = Number(err?.statusCode || err?.status)
-              const detail = String(err?.originalError?.message || err?.message || '')
-              const network = /failed to fetch|networkerror|network request failed|load failed|timeout/i.test(detail)
-              // Do not surface raw provider errors, signed URLs or file names.
-              transferCode = /row.level security|permission denied/i.test(detail) ? 'POLICY'
-                : /invalid (key|path)/i.test(detail) ? 'PATH'
-                : /mime|content.type/i.test(detail) ? 'TYPE'
-                : /already exists|duplicate/i.test(detail) ? 'EXISTS'
-                : status >= 400 && status < 600 ? 'HTTP ' + status
-                : network ? 'NETWORK' : 'STORAGE'
-              const retryable = [408, 500, 502, 503, 504].includes(status) || (!status && network)
-              if (attempt || !retryable) throw failure
-              // Retry the same object without overwriting an existing photo.
-              await new Promise(resolve => setTimeout(resolve, 750))
+            }
+            if (stage === 'STORAGE' && (code === 'NETWORK' || [408, 500, 502, 503, 504].includes(status))) {
+              again.push(index)
             }
           }
-
-          progress = { eventId: resolvedEventId, fileName, storagePath, mimeType, shareCode }
-          uploadProgress.current.set(file, progress)
         }
-
-        if (progress.id) {
-          if (!firstSuccessfulUploadId) firstSuccessfulUploadId = progress.id
-          if (selectedGuestbookFile === file) selectedGuestbookUploadId = progress.id
-          continue
-        }
-
-        const { fileName, storagePath, mimeType, shareCode } = progress
-        const fileUrl = getPublicFileUrl(supabaseUrl, BUCKET_NAME, storagePath)
-        stage = 'record'
-        const uploadRecord = await createUploadRecord({
-          eventId: resolvedEventId,
-          fileUrl,
-          storagePath,
-          fileName,
-          shareCode,
-          mediaType,
-          mimeType,
-          guestMessage: null,
-        })
-
-        if (!uploadRecord?.id) throw new Error(t.upload.uploadFailedFallback)
-        progress.id = uploadRecord.id
-        if (!firstSuccessfulUploadId) {
-          firstSuccessfulUploadId = uploadRecord.id
-        }
-
-        if (selectedGuestbookFile === file && uploadRecord?.id) {
-          selectedGuestbookUploadId = uploadRecord.id
-        }
+        queue = again
       }
 
-      // Never attach a message to another photo if the chosen HEIC failed.
-      if (heicConversionFailures && uploadGuestMessage && (!firstSuccessfulUploadId ||
-        (selectedGuestbookFile && !selectedGuestbookUploadId))) {
-        setMessage(`${heicConversionFailures} ${t.upload.heicConversionFailed} ${t.upload.guestbookPostError}`)
+      if (failures.size || !acceptedFiles.every(savedId)) {
+        const details = Array.from(failures, ([index, code]) => `#${index + 1} [${code}]`).join(', ')
+        setMessage([summary(), details, uploadGuestMessage ? notSent : '', keep].filter(Boolean).join(' · '))
         return
       }
-
-      if (uploadGuestMessage && firstSuccessfulUploadId) {
-        stage = 'guestbook'
-        await createUploadLinkedGuestbookEntry({
-          guestName: uploadGuestName,
-          message: uploadGuestMessage,
-          relatedUploadId: selectedGuestbookUploadId || firstSuccessfulUploadId,
-        })
+      // Preserve the original photo association even if that file finished last.
+      if (uploadGuestMessage) {
+        const relatedUploadId = savedId(selectedGuestbookFile || acceptedFiles[0])
+        if (!relatedUploadId) throw new Error('Missing guestbook photo')
+        postingMessage = true
+        await createUploadLinkedGuestbookEntry({ guestName: uploadGuestName, message: uploadGuestMessage, relatedUploadId })
+        postingMessage = false
       }
-
-      setMessage(
-        heicConversionFailures > 0
-          ? `${heicConversionFailures} ${t.upload.heicConversionFailed}`
-          : t.upload.uploadComplete
-      )
+      setMessage(`${summary()} · ${t.upload.uploadComplete}`)
       resetGuestbookFields()
       resetSelection({ keepMessage: true })
-      if (heicConversionFailures === 0) {
-        window.location.assign(galleryUrl)
-      }
-    } catch (error) {
-      console.error('Upload failed', stage, position, error)
-      const labels = {
-        tr: { connect: 'Albüm bağlantısı', prepare: 'Fotoğraf hazırlama', transfer: 'Fotoğraf gönderme', record: 'Albüme kaydetme', guestbook: 'Anı defteri' },
-        nl: { connect: 'Albumverbinding', prepare: 'Foto voorbereiden', transfer: 'Foto verzenden', record: 'Opslaan in album', guestbook: 'Gastenboek' },
-        en: { connect: 'Album connection', prepare: 'Preparing photo', transfer: 'Sending photo', record: 'Saving to album', guestbook: 'Guestbook' },
-        de: { connect: 'Albumverbindung', prepare: 'Foto vorbereiten', transfer: 'Foto senden', record: 'Im Album speichern', guestbook: 'Gästebuch' },
-        fr: { connect: 'Connexion à l’album', prepare: 'Préparation de la photo', transfer: 'Envoi de la photo', record: 'Enregistrement dans l’album', guestbook: 'Livre d’or' },
-      }
-      const index = stage === 'guestbook' || !position ? '' : ` (${position}/${acceptedFiles.length})`
-      const reason = stage === 'guestbook' ? t.upload.guestbookPostError : t.upload.uploadFailedFallback
-      setMessage(
-        `${labels[locale][stage]}${index}${transferCode ? ` [${transferCode}]` : ''} — ${reason} ` + ({
-          tr: 'Aynı seçimle tekrar dene. Kaydedilen fotoğraflar atlanacak.',
-          nl: 'Probeer het opnieuw met dezelfde selectie. Opgeslagen foto’s worden overgeslagen.',
-          en: 'Retry with the same selection. Saved photos will be skipped.',
-          de: 'Mit derselben Auswahl erneut versuchen. Gespeicherte Fotos werden übersprungen.',
-          fr: 'Réessayez avec la même sélection. Les photos enregistrées seront ignorées.',
-        })[locale]
-      )
+      window.location.assign(galleryUrl)
+    } catch {
+      setMessage(`${summary()} · ${postingMessage ? t.upload.guestbookPostError : t.upload.uploadFailedFallback} ${keep}`)
     } finally {
       uploadBusy.current = false
       setUploading(false)
@@ -1045,6 +1004,7 @@ export default function Page() {
               <input
                 type="checkbox"
                 checked={guidanceAccepted}
+                disabled={uploading}
                 onChange={(event) => handleGuidanceAcceptedChange(event.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-[#C8D3E5] accent-[#B91F32]"
               />
@@ -1094,7 +1054,7 @@ export default function Page() {
                   : ''}
               </p>
             ) : null}
-            <p className={selectionSummary ? 'mt-1 break-words leading-6' : 'break-words leading-6'}>{message}</p>
+            <p role="status" className={selectionSummary ? 'mt-1 break-words leading-6' : 'break-words leading-6'}>{message}</p>
           </div>
 
           <div className="mt-3 rounded-[0.9rem] border border-[#E3E7EC] bg-white p-3 text-[#161616]">
