@@ -202,6 +202,15 @@ export default function Page() {
   const [selectedUploadPhotoPreviews, setSelectedUploadPhotoPreviews] = useState<
     Array<{ index: number; name: string; url: string }>
   >([])
+  // Preserve confirmed work across retries of this selection, scoped to the event.
+  const uploadProgress = useRef(new WeakMap<File, {
+    eventId: string
+    fileName: string
+    storagePath: string
+    mimeType: string
+    id?: string
+  }>())
+  const uploadBusy = useRef(false)
   const preparedHeicFilesRef = useRef(new Map<File, Promise<File>>())
   const [eventMissing, setEventMissing] = useState(false)
   const [guidanceAccepted, setGuidanceAccepted] = useState(false)
@@ -385,7 +394,10 @@ export default function Page() {
 
     if (cachedFile) return cachedFile
 
-    const preparedFile = preparePhotoForUpload(file)
+    const preparedFile = preparePhotoForUpload(file).catch((error) => {
+      preparedHeicFilesRef.current.delete(file)
+      throw error
+    })
     preparedHeicFilesRef.current.set(file, preparedFile)
     return preparedFile
   }, [])
@@ -611,6 +623,9 @@ export default function Page() {
 
       if (!fallbackError) return fallbackData as { id?: string } | null
 
+      if (!/column|schema cache|could not find/i.test(fallbackError.message)) {
+        throw new Error(fallbackError.message)
+      }
       lastFallbackError = fallbackError
     }
 
@@ -645,7 +660,7 @@ export default function Page() {
   }
 
   const handleUpload = async () => {
-    if (uploading || eventMissing) return
+    if (uploadBusy.current || uploading || eventMissing) return
 
     if (!guidanceAccepted) {
       setMessage(t.upload.consentRequired)
@@ -674,6 +689,7 @@ export default function Page() {
     let selectedGuestbookUploadId = ''
     let heicConversionFailures = 0
 
+    uploadBusy.current = true
     setUploading(true)
     setMessage(t.upload.uploadInProgress)
 
@@ -689,6 +705,7 @@ export default function Page() {
         .select('id', { count: 'exact', head: true })
         .eq('event_id', resolvedEventId)
 
+      if (existingUploadsCountQuery.error) throw existingUploadsCountQuery.error
       let nextShareSequence = existingUploadsCountQuery.count || 0
 
       for (const file of acceptedFiles) {
@@ -698,32 +715,45 @@ export default function Page() {
 
         setMessage(`${t.upload.uploadInProgress} ${file.name}`)
 
-        let uploadFile: File
+        let progress = uploadProgress.current.get(file)
+        if (!progress || progress.eventId !== resolvedEventId) {
+          let uploadFile: File
 
-        try {
-          uploadFile = await getPreparedPhotoForUpload(file)
-        } catch (error) {
-          if (!isHeicPhoto(file)) throw error
+          try {
+            uploadFile = await getPreparedPhotoForUpload(file)
+          } catch (error) {
+            if (!isHeicPhoto(file)) throw error
 
-          heicConversionFailures += 1
-          console.error('HEIC/HEIF conversion failed', error)
+            heicConversionFailures += 1
+            console.error('HEIC/HEIF conversion failed', error)
+            continue
+          }
+          const now = new Date()
+          const { fileName, storagePath } = buildStoragePath(uploadFile, now)
+
+          const { error: storageError } = await supabase.storage
+            .from(BUCKET_NAME)
+            .upload(storagePath, uploadFile, {
+              cacheControl: '3600',
+              upsert: false,
+              contentType: uploadFile.type || undefined,
+            })
+
+          if (storageError) {
+            throw new Error(`Opslaan mislukt: ${storageError.message}`)
+          }
+
+          progress = { eventId: resolvedEventId, fileName, storagePath, mimeType: uploadFile.type || '' }
+          uploadProgress.current.set(file, progress)
+        }
+
+        if (progress.id) {
+          if (!firstSuccessfulUploadId) firstSuccessfulUploadId = progress.id
+          if (selectedGuestbookFile === file) selectedGuestbookUploadId = progress.id
           continue
         }
-        const now = new Date()
-        const { fileName, storagePath } = buildStoragePath(uploadFile, now)
 
-        const { error: storageError } = await supabase.storage
-          .from(BUCKET_NAME)
-          .upload(storagePath, uploadFile, {
-            cacheControl: '3600',
-            upsert: false,
-            contentType: uploadFile.type || undefined,
-          })
-
-        if (storageError) {
-          throw new Error(`Opslaan mislukt: ${storageError.message}`)
-        }
-
+        const { fileName, storagePath, mimeType } = progress
         const fileUrl = getPublicFileUrl(supabaseUrl, BUCKET_NAME, storagePath)
         nextShareSequence += 1
 
@@ -739,17 +769,26 @@ export default function Page() {
           fileName,
           shareCode,
           mediaType,
-          mimeType: uploadFile.type || '',
+          mimeType,
           guestMessage: null,
         })
 
-        if (!firstSuccessfulUploadId && uploadRecord?.id) {
+        if (!uploadRecord?.id) throw new Error(t.upload.uploadFailedFallback)
+        progress.id = uploadRecord.id
+        if (!firstSuccessfulUploadId) {
           firstSuccessfulUploadId = uploadRecord.id
         }
 
         if (selectedGuestbookFile === file && uploadRecord?.id) {
           selectedGuestbookUploadId = uploadRecord.id
         }
+      }
+
+      // Never attach a message to another photo if the chosen HEIC failed.
+      if (heicConversionFailures && uploadGuestMessage && (!firstSuccessfulUploadId ||
+        (selectedGuestbookFile && !selectedGuestbookUploadId))) {
+        setMessage(`${heicConversionFailures} ${t.upload.heicConversionFailed} ${t.upload.guestbookPostError}`)
+        return
       }
 
       if (uploadGuestMessage && firstSuccessfulUploadId) {
@@ -773,9 +812,16 @@ export default function Page() {
     } catch (error) {
       console.error('Upload failed', error)
       setMessage(
-        error instanceof Error ? error.message : t.upload.uploadFailedFallback
+        t.upload.uploadFailedFallback + ' ' + ({
+          tr: 'Aynı seçimle tekrar dene. Kaydedilen fotoğraflar atlanacak.',
+          nl: 'Probeer het opnieuw met dezelfde selectie. Opgeslagen foto’s worden overgeslagen.',
+          en: 'Retry with the same selection. Saved photos will be skipped.',
+          de: 'Mit derselben Auswahl erneut versuchen. Gespeicherte Fotos werden übersprungen.',
+          fr: 'Réessayez avec la même sélection. Les photos enregistrées seront ignorées.',
+        })[locale]
       )
     } finally {
+      uploadBusy.current = false
       setUploading(false)
     }
   }
