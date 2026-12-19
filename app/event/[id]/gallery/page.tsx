@@ -901,6 +901,8 @@ export default function Page() {
   const [downloadingSelected, setDownloadingSelected] = useState(false)
   const [downloadingAll, setDownloadingAll] = useState(false)
   const [creatingPoster, setCreatingPoster] = useState(false)
+  const designsTabRef = useRef<HTMLButtonElement>(null)
+  const designsMenuRef = useRef<HTMLElement>(null)
   const [designFormat, setDesignFormat] = useState<DesignFormat | null>('poster')
   const [designMode, setDesignMode] = useState<DesignMode | null>(null)
   const [posterGrayscale, setPosterGrayscale] = useState(false)
@@ -1449,8 +1451,25 @@ export default function Page() {
   }
 
   const clearDesignSelection = () => {
-    setSelected([])
-    setStatusMessage(t.gallery.clearSelection)
+    if (activeDesignFormat === 'photostrip') {
+      setPhotostripSelectedIds([])
+    } else {
+      resetDesignSelection()
+      setDesignMode(null)
+      setPosterGrayscale(false)
+    }
+    setStatusMessage('')
+    // Scroll after React has removed the sticky selection bar and the photo grid.
+    requestAnimationFrame(() => {
+      const menu = designsMenuRef.current
+      if (!menu) return
+      designsTabRef.current?.focus({ preventScroll: true })
+      designsTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      menu.scrollIntoView({
+        block: 'start',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    })
   }
 
   const toggleSelect = (id: string) => {
@@ -2187,6 +2206,7 @@ export default function Page() {
             ] as const).map(([view, label]) => (
               <button
                 key={view}
+                ref={view === 'designs' ? designsTabRef : undefined}
                 type="button"
                 onClick={() => setGalleryView(view)}
                 className={`relative flex min-h-[54px] min-w-[88px] flex-col items-center justify-center gap-0.5 px-1.5 pb-2 pt-1.5 text-center text-[10px] font-black leading-tight transition outline-none focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-[#d71920]/25 [&_svg]:h-4 [&_svg]:w-4 sm:min-h-0 sm:min-w-0 sm:gap-1 sm:px-1 sm:pb-2.5 sm:pt-2 sm:text-sm sm:[&_svg]:h-5 sm:[&_svg]:w-5 ${
@@ -2269,7 +2289,7 @@ export default function Page() {
         ) : null}
 
         {galleryView === 'designs' && designsEnabled ? (
-          <section className="space-y-3 py-3 sm:py-5">
+          <section ref={designsMenuRef} className="scroll-mt-20 space-y-3 py-3 sm:py-5">
             <div>
               <h2 className="text-xl font-black tracking-[-0.03em] text-neutral-950">
                 {t.gallery.designsTab}
@@ -2387,7 +2407,7 @@ export default function Page() {
                   <div className="grid grid-cols-2 gap-2 max-[360px]:grid-cols-1 sm:flex sm:flex-wrap sm:items-center">
                     <button
                       type="button"
-                      onClick={() => setPhotostripSelectedIds([])}
+                      onClick={clearDesignSelection}
                       disabled={photostripSelectedItems.length === 0 || creatingPoster}
                       className={`inline-flex min-h-10 items-center justify-center rounded-lg px-3 py-2 text-xs font-black disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9 sm:flex-none ${neutralButtonClass}`}
                     >

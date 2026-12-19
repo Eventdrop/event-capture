@@ -688,6 +688,8 @@ export default function Page() {
     let firstSuccessfulUploadId = ''
     let selectedGuestbookUploadId = ''
     let heicConversionFailures = 0
+    let stage: 'connect' | 'prepare' | 'transfer' | 'record' | 'guestbook' = 'connect'
+    let position = 0
 
     uploadBusy.current = true
     setUploading(true)
@@ -709,6 +711,8 @@ export default function Page() {
       let nextShareSequence = existingUploadsCountQuery.count || 0
 
       for (const file of acceptedFiles) {
+        position += 1
+        stage = 'prepare'
         const mediaType = getMediaKind(file)
 
         if (!mediaType) continue
@@ -731,6 +735,7 @@ export default function Page() {
           const now = new Date()
           const { fileName, storagePath } = buildStoragePath(uploadFile, now)
 
+          stage = 'transfer'
           const { error: storageError } = await supabase.storage
             .from(BUCKET_NAME)
             .upload(storagePath, uploadFile, {
@@ -762,6 +767,7 @@ export default function Page() {
           buildUploadShareCode(shareLabel, nextShareSequence) ||
           fileName.replace(/\.[^.]+$/, '')
 
+        stage = 'record'
         const uploadRecord = await createUploadRecord({
           eventId: resolvedEventId,
           fileUrl,
@@ -792,6 +798,7 @@ export default function Page() {
       }
 
       if (uploadGuestMessage && firstSuccessfulUploadId) {
+        stage = 'guestbook'
         await createUploadLinkedGuestbookEntry({
           guestName: uploadGuestName,
           message: uploadGuestMessage,
@@ -810,9 +817,18 @@ export default function Page() {
         window.location.assign(galleryUrl)
       }
     } catch (error) {
-      console.error('Upload failed', error)
+      console.error('Upload failed', stage, position, error)
+      const labels = {
+        tr: { connect: 'Albüm bağlantısı', prepare: 'Fotoğraf hazırlama', transfer: 'Fotoğraf gönderme', record: 'Albüme kaydetme', guestbook: 'Anı defteri' },
+        nl: { connect: 'Albumverbinding', prepare: 'Foto voorbereiden', transfer: 'Foto verzenden', record: 'Opslaan in album', guestbook: 'Gastenboek' },
+        en: { connect: 'Album connection', prepare: 'Preparing photo', transfer: 'Sending photo', record: 'Saving to album', guestbook: 'Guestbook' },
+        de: { connect: 'Albumverbindung', prepare: 'Foto vorbereiten', transfer: 'Foto senden', record: 'Im Album speichern', guestbook: 'Gästebuch' },
+        fr: { connect: 'Connexion à l’album', prepare: 'Préparation de la photo', transfer: 'Envoi de la photo', record: 'Enregistrement dans l’album', guestbook: 'Livre d’or' },
+      }
+      const index = stage === 'guestbook' || !position ? '' : ` (${position}/${acceptedFiles.length})`
+      const reason = stage === 'guestbook' ? t.upload.guestbookPostError : t.upload.uploadFailedFallback
       setMessage(
-        t.upload.uploadFailedFallback + ' ' + ({
+        `${labels[locale][stage]}${index} — ${reason} ` + ({
           tr: 'Aynı seçimle tekrar dene. Kaydedilen fotoğraflar atlanacak.',
           nl: 'Probeer het opnieuw met dezelfde selectie. Opgeslagen foto’s worden overgeslagen.',
           en: 'Retry with the same selection. Saved photos will be skipped.',
