@@ -110,35 +110,35 @@ export function EventAccessForm({
   return (
     <form noValidate onSubmit={handleSubmit} className={compact ? 'space-y-2.5' : 'space-y-4'}>
       <input
-        type="text"
+        type="email"
+        aria-label={t.home.emailLabel}
         value={email}
         onChange={(event) => setEmail(event.target.value)}
-        placeholder={t.home.emailLabel}
+        placeholder={({
+          tr: 'E-postanı gir',
+          nl: 'Vul je e-mailadres in',
+          en: 'Enter your email',
+          de: 'E-Mail-Adresse eingeben',
+          fr: 'Saisis ton e-mail',
+        })[locale]}
         autoComplete="email"
         inputMode="email"
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
         aria-invalid={Boolean(email.trim()) && !isValidEmail(email)}
-        className={`w-full rounded-full border text-[#191511] transition-colors outline-none placeholder:text-[#6f6256] focus:bg-[#f2e2cf] focus:ring-0 ${
-          compact
-            ? 'border-[#d7c5af] bg-[rgba(255,248,239,0.46)] px-3 py-1.5 text-[11px]'
-            : 'border-[#191511] bg-[#FF9B42] px-6 py-4 text-sm font-medium uppercase tracking-[0.28em] text-center placeholder:text-[#191511]'
-        }`}
+        className={`w-full rounded-xl border border-[#939CA7] bg-white text-left text-base font-normal tracking-normal text-[#191511] placeholder:text-[#697386] transition-colors outline-none focus:border-[#0F3D66] focus:ring-2 focus:ring-[#0F3D66]/20 ${compact ? 'px-3 py-2' : 'px-4 py-3.5'}`}
       />
 
       {requireCode ? (
         <input
           value={code}
           onChange={(event) => setCode(event.target.value.toUpperCase())}
+          aria-label={t.home.codeLabel}
           placeholder={t.home.codeLabel}
           autoCapitalize="characters"
           autoCorrect="off"
-          className={`w-full rounded-full border text-[#191511] transition-colors outline-none focus:bg-[#f2e2cf] focus:ring-0 ${
-            compact
-              ? 'border-[#d7c5af] bg-[rgba(255,248,239,0.46)] px-3 py-1.5 text-[11px] uppercase tracking-[0.08em] placeholder:text-[#6f6256]'
-              : 'border-[#191511] bg-[#FF9B42] px-6 py-4 text-sm font-medium uppercase tracking-[0.28em] text-center placeholder:text-[#191511]'
-          }`}
+          className={`w-full rounded-xl border border-[#939CA7] bg-white text-left text-base font-normal tracking-normal text-[#191511] placeholder:text-[#697386] transition-colors outline-none focus:border-[#0F3D66] focus:ring-2 focus:ring-[#0F3D66]/20 ${compact ? 'px-3 py-2' : 'px-4 py-3.5'}`}
         />
       ) : null}
 
