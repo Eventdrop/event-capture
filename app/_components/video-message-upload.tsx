@@ -16,6 +16,7 @@ export function VideoMessageUpload({
 }) {
   const { locale } = useLanguage()
   const text = videoMessageUploadTranslations[locale]
+  const [progress, setProgress] = useState(0)
   const [file, setFile] = useState<File | null>(null)
   const [state, setState] = useState<VideoMessageState>('selecting')
   const [error, setError] = useState<VideoMessageError>()
@@ -23,8 +24,9 @@ export function VideoMessageUpload({
   const uploader = useRef<ReturnType<typeof createVideoMessageUpload> | null>(null)
   useEffect(() => {
     let mounted = true
-    const controller = createVideoMessageUpload((next, reason) => {
+    const controller = createVideoMessageUpload((next, reason, percent) => {
       if (!mounted) return
+      if (percent !== undefined) setProgress(percent)
       setState(next)
       setError(reason)
       if (next === 'success') {
@@ -42,7 +44,7 @@ export function VideoMessageUpload({
       controller.cancel()
     }
   }, [onSuccess])
-  const busy = state === 'checking' || state === 'uploading' || state === 'finalizing'
+  const busy = state === 'checking' || state === 'compressing' || state === 'uploading' || state === 'finalizing'
 
   return (
     <section aria-labelledby="video-message-title" aria-busy={busy} className="mt-3 rounded-[1rem] border border-[#E3E7EC] bg-white p-4 shadow-[0_12px_34px_rgba(15,23,42,0.06)] sm:p-5">
@@ -66,10 +68,10 @@ export function VideoMessageUpload({
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => input.current?.click()} className="rounded-full border border-[#C8D3E5] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F3D66] hover:bg-[#EDF4FB] disabled:opacity-60">{text.choose}</button>
         <button type="button" disabled={busy || !file} onClick={() => { if (file) void uploader.current?.start(identifier, file) }} className="rounded-full bg-[linear-gradient(135deg,#7f1424_0%,#b91f32_55%,#e32636_100%)] px-4 py-2 text-xs font-semibold text-white shadow-[0_10px_20px_rgba(185,31,50,0.18)] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50">{text.send}</button>
-        {state === 'checking' || state === 'uploading' ? <button type="button" onClick={() => uploader.current?.cancel()} className="rounded-full border border-[#C8D3E5] px-3.5 py-2 text-xs font-semibold text-[#0F3D66]">{text.cancel}</button> : null}
+        {state === 'checking' || state === 'compressing' || state === 'uploading' ? <button type="button" onClick={() => uploader.current?.cancel()} className="rounded-full border border-[#C8D3E5] px-3.5 py-2 text-xs font-semibold text-[#0F3D66]">{text.cancel}</button> : null}
       </div>
       <p role={state === 'error' ? 'alert' : 'status'} aria-live="polite" className={`mt-3 text-sm ${state === 'error' ? 'text-[#B91F32]' : 'text-[#4B5563]'}`}>
-        {state === 'error' && error ? text[error] : state === 'selecting' ? text.choose : text[state as 'checking' | 'uploading' | 'finalizing' | 'success']}
+        {state === 'error' && error ? text[error] : state === 'selecting' ? text.choose : state === 'compressing' ? `${text.compressing} ${progress}%` : text[state as 'checking' | 'uploading' | 'finalizing' | 'success']}
       </p>
     </section>
   )

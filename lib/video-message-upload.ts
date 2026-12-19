@@ -1,3 +1,4 @@
+import { compressMessage, selectionLimit } from './compress-message'
 import {
   getCanonicalVideoMimeType,
   isSupportedVideoExtension,
@@ -6,8 +7,8 @@ import {
 } from '@/lib/video'
 
 export const MAX_DURATION_SECONDS = videoPolicies.video_message.maxDurationMs / 1000
-export type VideoMessageState = 'selecting' | 'checking' | 'uploading' | 'finalizing' | 'success' | 'error'
-export type VideoMessageError = 'type' | 'size' | 'empty' | 'duration' | 'metadata' | 'upload' | 'finalize' | 'cancelled'
+export type VideoMessageState = 'selecting' | 'checking' | 'compressing' | 'uploading' | 'finalizing' | 'success' | 'error'
+export type VideoMessageError = 'type' | 'size' | 'empty' | 'duration' | 'metadata' | 'compression' | 'upload' | 'finalize' | 'cancelled'
 
 export function readVideoDuration(
   file: File,
@@ -56,7 +57,7 @@ export function validateVideoMessage(file: File): VideoMessageError | null {
   if (!isSupportedVideoExtension(extension) || (mime && !isSupportedVideoMimeType(extension, mime))) {
     return 'type'
   }
-  if (file.size > videoPolicies.video_message.maxSizeBytes) return 'size'
+  if (file.size > selectionLimit) return 'size'
   if (file.size === 0) return 'empty'
   return null
 }
@@ -74,7 +75,7 @@ export async function recoverVideoAccess(identifier: string) {
 // One controller per mounted card. The synchronous lock also protects clicks
 // arriving before React renders the disabled button.
 export function createVideoMessageUpload(
-  onState: (state: VideoMessageState, error?: VideoMessageError) => void,
+  onState: (state: VideoMessageState, error?: VideoMessageError, progress?: number) => void,
 ) {
   let busy = false
   let cancelled = false
@@ -118,11 +119,11 @@ export function createVideoMessageUpload(
       busy = true
       cancelled = false
       let videoId: string | undefined
-      let phase: 'metadata' | 'upload' | 'finalize' = 'metadata'
+      let phase: 'compression' | 'metadata' | 'upload' | 'finalize' = 'metadata'
       onState('checking')
       try {
         uploadController = new AbortController()
-        const extension = file.name.split('.').pop()!.toLowerCase()
+        let extension = file.name.split('.').pop()!.toLowerCase()
         const mime = file.type.split(';', 1)[0].trim().toLowerCase()
         const duration = await readVideoDuration(
           file,
@@ -133,6 +134,20 @@ export function createVideoMessageUpload(
         if (duration > MAX_DURATION_SECONDS) {
           onState('error', 'duration')
           return
+        }
+        if (file.size > videoPolicies.video_message.maxSizeBytes) {
+          phase = 'compression'
+          onState('compressing', undefined, 0)
+          const compressed = await compressMessage(file, uploadController.signal,
+            percent => onState('compressing', undefined, percent))
+          if (cancelled || compressed.size > videoPolicies.video_message.maxSizeBytes ||
+            validateVideoMessage(compressed)) throw new Error('Invalid compressed file')
+          const seconds = await readVideoDuration(compressed, uploadController.signal, true)
+          if (cancelled || Math.abs(duration - seconds) > 0.25 || seconds > MAX_DURATION_SECONDS) {
+            throw new Error('Incomplete conversion')
+          }
+          file = compressed
+          extension = file.name.split('.').pop()!.toLowerCase()
         }
         phase = 'upload'
         onState('uploading')
