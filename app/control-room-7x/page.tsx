@@ -114,8 +114,82 @@ function AdminSettingsSection({
   )
 }
 
+const panelLabels = {
+  tr: {
+    newAlbum: 'Yeni albüm',
+    language: 'Varsayılan albüm dili',
+    adminLink: 'Yönetim bağlantısı',
+    album: 'albüm',
+    albums: 'albüm',
+    email: 'e-posta',
+    qr: 'QR kodunu indir',
+    video: 'Video mesajları',
+    copied: 'Bağlantı kopyalandı',
+    wait: 'Lütfen bekleyin…',
+    copy: 'Tema bağlantısını müşteri için kopyala',
+    failed: 'Müşteri bağlantısı kopyalanamadı.',
+  },
+  nl: {
+    newAlbum: 'Nieuw album',
+    language: 'Standaardtaal van het album',
+    adminLink: 'Beheerlink',
+    album: 'album',
+    albums: 'albums',
+    email: 'e-mail',
+    qr: 'QR downloaden',
+    video: 'Videoboodschappen',
+    copied: 'Link gekopieerd',
+    wait: 'Even wachten…',
+    copy: 'Klantlink voor thema kopiëren',
+    failed: 'De klantlink kon niet worden gekopieerd.',
+  },
+  en: {
+    newAlbum: 'New album',
+    language: 'Default album language',
+    adminLink: 'Admin link',
+    album: 'album',
+    albums: 'albums',
+    email: 'email',
+    qr: 'Download QR code',
+    video: 'Video messages',
+    copied: 'Link copied',
+    wait: 'Please wait…',
+    copy: 'Copy theme link for customer',
+    failed: 'Could not copy customer link.',
+  },
+  de: {
+    newAlbum: 'Neues Album',
+    language: 'Standardsprache des Albums',
+    adminLink: 'Verwaltungslink',
+    album: 'Album',
+    albums: 'Alben',
+    email: 'E-Mail',
+    qr: 'QR-Code herunterladen',
+    video: 'Videobotschaften',
+    copied: 'Link kopiert',
+    wait: 'Bitte warten…',
+    copy: 'Themenlink für Kunden kopieren',
+    failed: 'Kundenlink konnte nicht kopiert werden.',
+  },
+  fr: {
+    newAlbum: 'Nouvel album',
+    language: 'Langue par défaut de l’album',
+    adminLink: 'Lien d’administration',
+    album: 'album',
+    albums: 'albums',
+    email: 'e-mail',
+    qr: 'Télécharger le code QR',
+    video: 'Messages vidéo',
+    copied: 'Lien copié',
+    wait: 'Veuillez patienter…',
+    copy: 'Copier le lien du thème pour le client',
+    failed: 'Impossible de copier le lien client.',
+  },
+} as const
+
 export default function AdminPage() {
   const { t, locale } = useLanguage()
+  const panelCopy = panelLabels[locale]
   const [authenticated, setAuthenticated] = useState(false)
   const [configured, setConfigured] = useState(true)
   const [canChangePassword, setCanChangePassword] = useState(false)
@@ -797,7 +871,7 @@ export default function AdminPage() {
       setThemeLinkCopyState({ eventId, status: 'copied' })
     } catch (error) {
       setThemeLinkCopyState({ eventId: '', status: '' })
-      setStatusMessage(error instanceof Error ? error.message : 'De klantlink kon niet worden gekopieerd.')
+      setStatusMessage(error instanceof Error ? error.message : panelCopy.failed)
     } finally {
       themeLinkCopyLock.current = false
     }
@@ -1902,7 +1976,7 @@ export default function AdminPage() {
 
                 <details className="rounded-[1.2rem] border border-white/12 bg-white/8 p-4">
                   <summary className="cursor-pointer text-sm font-semibold text-[#EAF3FB]">
-                    + Nieuw album
+                    + {panelCopy.newAlbum}
                   </summary>
 
                 <div className="mt-4 grid gap-4 md:grid-cols-2">
@@ -1938,7 +2012,7 @@ export default function AdminPage() {
 
                   <div>
                     <label className="mb-2 block text-sm font-medium text-[#EAF3FB]">
-                      Album varsayilan dili
+                      {panelCopy.language}
                     </label>
                     <select
                       value={defaultLocale}
@@ -2088,7 +2162,7 @@ export default function AdminPage() {
                 Albümler
               </p>
               <h1 className="mt-2 text-2xl font-semibold tracking-[-0.03em] text-[#0B2742]">
-                {visibleEvents.length} album
+                {visibleEvents.length} {visibleEvents.length === 1 ? panelCopy.album : panelCopy.albums}
               </h1>
             </div>
 
@@ -2097,7 +2171,7 @@ export default function AdminPage() {
               onClick={() => copyToClipboard(adminUrl, t.admin.uploadCopied)}
               className="rounded-full border border-[#C8D3E5] bg-white px-3 py-2 text-xs font-semibold text-[#0F3D66] hover:bg-[#EDF4FB]"
             >
-              Admin link
+              {panelCopy.adminLink}
             </button>
           </div>
 
@@ -2137,7 +2211,7 @@ export default function AdminPage() {
               <div className="mt-3 rounded-[1.2rem] border border-[#D4DFEE] bg-[#F7FAFD] p-3">
                 <div className="flex flex-wrap gap-1.5">
                   <span className="rounded-full bg-white px-2.5 py-1 text-[0.7rem] font-semibold text-[#0F3D66]">
-                    {guestAccessByEvent[selectedVisibleEvent.id]?.length || 0} e-mail
+                    {guestAccessByEvent[selectedVisibleEvent.id]?.length || 0} {panelCopy.email}
                   </span>
                   <span className="rounded-full bg-white px-2.5 py-1 text-[0.7rem] font-semibold text-[#0F3D66]">
                     ZIP {downloadStatsByEvent[selectedVisibleEvent.id]?.downloads || 0}
@@ -2270,7 +2344,7 @@ export default function AdminPage() {
                               onClick={() => downloadLiveQrPng(selectedVisibleEvent)}
                               className="block w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-[#0F3D66] hover:bg-[#EDF4FB]"
                             >
-                              QR downloaden
+                              {panelCopy.qr}
                             </button>
                           </>
                         ) : null}
@@ -2559,7 +2633,7 @@ export default function AdminPage() {
                         ['allowAlbumDownload', t.admin.albumDownloadEnabled],
                         ['allowGuestDelete', t.admin.deleteEnabled],
                         ['allowGuestPoster', t.admin.posterEnabled],
-                        ['videoMessagesEnabled', 'Videoboodschappen'],
+                        ['videoMessagesEnabled', panelCopy.video],
                         ['storyCreatorEnabled', 'Instagram Story Creator'],
                         ['guestbookEnabled', t.admin.guestbookLabel],
                         ['photostripEnabled', 'Photostrip Story 5x15'],
@@ -2606,9 +2680,9 @@ export default function AdminPage() {
                               disabled={themeLinkCopyState.status === 'loading'}
                               className="mt-2 rounded-lg border border-[#D4DFEE] bg-white px-3 py-2 text-xs font-semibold text-[#123D66] disabled:opacity-60">
                               {themeLinkCopyState.eventId === event.id && themeLinkCopyState.status === 'copied'
-                                ? 'Link gekopieerd'
+                                ? panelCopy.copied
                                 : themeLinkCopyState.eventId === event.id && themeLinkCopyState.status === 'loading'
-                                  ? 'Even wachten...' : 'Klantlink thema kopiëren'}
+                                  ? panelCopy.wait : panelCopy.copy}
                             </button>
                             {selectedThemeConfig.category === 'legacy' ? (
                               <div className="mt-3">
@@ -3312,7 +3386,7 @@ export default function AdminPage() {
                 onClick={() => downloadLiveQrPng(liveQrEvent)}
                 className="inline-flex items-center justify-center rounded-full bg-[#0F3D66] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0B2F4F]"
               >
-                QR downloaden
+                {panelCopy.qr}
               </button>
               <button
                 type="button"
