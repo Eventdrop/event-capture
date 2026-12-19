@@ -26,7 +26,7 @@ function compile(path, wrap = x => x) {
   }}).outputText
   const exports = {}
   runInNewContext(js, {
-    exports, URL, Request, Response, Buffer, console, process: { env },
+    exports, URL, Request, Response, Buffer, console, crypto: crypto.webcrypto, process: { env },
     require(name) { assert(Object.hasOwn(modules, name), name); return modules[name] },
   })
   return exports
