@@ -207,6 +207,7 @@ export default function Page() {
     fileName: string
     storagePath: string
     mimeType: string
+    shareCode: string
     id?: string
   }>())
   const uploadBusy = useRef(false)
@@ -689,6 +690,7 @@ export default function Page() {
     let heicConversionFailures = 0
     let stage: 'connect' | 'prepare' | 'transfer' | 'record' | 'guestbook' = 'connect'
     let position = 0
+    let transferCode = ''
 
     uploadBusy.current = true
     setUploading(true)
@@ -726,20 +728,44 @@ export default function Page() {
           const now = new Date()
           const { fileName, storagePath } = buildStoragePath(uploadFile, now)
 
+          // Keep the storage key compatible with existing album folders.
+          // Public links get an independent identifier, stable across DB retries.
+          const shareCode = 'p-' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            byte => byte.toString(16).padStart(2, '0')).join('')
+          const mimeType = uploadFile.type || ''
           stage = 'transfer'
-          const { error: storageError } = await supabase.storage
-            .from(BUCKET_NAME)
-            .upload(storagePath, uploadFile, {
-              cacheControl: '3600',
-              upsert: false,
-              contentType: uploadFile.type || undefined,
-            })
-
-          if (storageError) {
-            throw new Error(`Opslaan mislukt: ${storageError.message}`)
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const { error } = await supabase.storage
+                .from(BUCKET_NAME)
+                .upload(storagePath, uploadFile, {
+                  cacheControl: '3600',
+                  upsert: false,
+                  contentType: mimeType || undefined,
+                })
+              if (error) throw error
+              transferCode = ''
+              break
+            } catch (failure) {
+              const err = failure as { status?: number; statusCode?: string; message?: string; originalError?: { message?: string } }
+              const status = Number(err?.statusCode || err?.status)
+              const detail = String(err?.originalError?.message || err?.message || '')
+              const network = /failed to fetch|networkerror|network request failed|load failed|timeout/i.test(detail)
+              // Do not surface raw provider errors, signed URLs or file names.
+              transferCode = /row.level security|permission denied/i.test(detail) ? 'POLICY'
+                : /invalid (key|path)/i.test(detail) ? 'PATH'
+                : /mime|content.type/i.test(detail) ? 'TYPE'
+                : /already exists|duplicate/i.test(detail) ? 'EXISTS'
+                : status >= 400 && status < 600 ? 'HTTP ' + status
+                : network ? 'NETWORK' : 'STORAGE'
+              const retryable = [408, 500, 502, 503, 504].includes(status) || (!status && network)
+              if (attempt || !retryable) throw failure
+              // Retry the same object without overwriting an existing photo.
+              await new Promise(resolve => setTimeout(resolve, 750))
+            }
           }
 
-          progress = { eventId: resolvedEventId, fileName, storagePath, mimeType: uploadFile.type || '' }
+          progress = { eventId: resolvedEventId, fileName, storagePath, mimeType, shareCode }
           uploadProgress.current.set(file, progress)
         }
 
@@ -749,12 +775,8 @@ export default function Page() {
           continue
         }
 
-        const { fileName, storagePath, mimeType } = progress
+        const { fileName, storagePath, mimeType, shareCode } = progress
         const fileUrl = getPublicFileUrl(supabaseUrl, BUCKET_NAME, storagePath)
-        // Reuse the unique storage stem across retries. Concurrent uploads can
-        // see the same album count, so it cannot allocate a public link.
-        const shareCode = fileName.replace(/\.[^.]+$/, '')
-
         stage = 'record'
         const uploadRecord = await createUploadRecord({
           eventId: resolvedEventId,
@@ -816,7 +838,7 @@ export default function Page() {
       const index = stage === 'guestbook' || !position ? '' : ` (${position}/${acceptedFiles.length})`
       const reason = stage === 'guestbook' ? t.upload.guestbookPostError : t.upload.uploadFailedFallback
       setMessage(
-        `${labels[locale][stage]}${index} — ${reason} ` + ({
+        `${labels[locale][stage]}${index}${transferCode ? ` [${transferCode}]` : ''} — ${reason} ` + ({
           tr: 'Aynı seçimle tekrar dene. Kaydedilen fotoğraflar atlanacak.',
           nl: 'Probeer het opnieuw met dezelfde selectie. Opgeslagen foto’s worden overgeslagen.',
           en: 'Retry with the same selection. Saved photos will be skipped.',
