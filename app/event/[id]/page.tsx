@@ -8,7 +8,6 @@ import { useLanguage } from '@/app/_components/language-provider'
 import { SiteFooter } from '@/app/_components/site-footer'
 import { SiteHeader } from '@/app/_components/site-header'
 import {
-  buildUploadShareCode,
   buildStoragePath,
   getMediaKind,
   getPublicFileUrl,
@@ -702,14 +701,6 @@ export default function Page() {
         throw new Error(t.upload.uploadEnvironmentError)
       }
 
-      const existingUploadsCountQuery = await supabase
-        .from('uploads')
-        .select('id', { count: 'exact', head: true })
-        .eq('event_id', resolvedEventId)
-
-      if (existingUploadsCountQuery.error) throw existingUploadsCountQuery.error
-      let nextShareSequence = existingUploadsCountQuery.count || 0
-
       for (const file of acceptedFiles) {
         position += 1
         stage = 'prepare'
@@ -760,12 +751,9 @@ export default function Page() {
 
         const { fileName, storagePath, mimeType } = progress
         const fileUrl = getPublicFileUrl(supabaseUrl, BUCKET_NAME, storagePath)
-        nextShareSequence += 1
-
-        const shareLabel = currentEvent?.albumName || currentEvent?.name || eventIdentifier
-        const shareCode =
-          buildUploadShareCode(shareLabel, nextShareSequence) ||
-          fileName.replace(/\.[^.]+$/, '')
+        // Reuse the unique storage stem across retries. Concurrent uploads can
+        // see the same album count, so it cannot allocate a public link.
+        const shareCode = fileName.replace(/\.[^.]+$/, '')
 
         stage = 'record'
         const uploadRecord = await createUploadRecord({

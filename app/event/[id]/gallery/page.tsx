@@ -1,5 +1,6 @@
 'use client'
 
+import { DesignPreview } from '@/app/_components/design-preview'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -896,6 +897,7 @@ export default function Page() {
   const [downloadSelectedIds, setDownloadSelectedIds] = useState<string[]>([])
   const [photostripSelectedIds, setPhotostripSelectedIds] = useState<string[]>([])
   const [photoTabSelected, setPhotoTabSelected] = useState<string[]>([])
+  const [designFile, setDesignFile] = useState<File | null>(null)
   const [statusMessage, setStatusMessage] = useState(t.gallery.loading)
   const [deletingSelected, setDeletingSelected] = useState(false)
   const [downloadingSelected, setDownloadingSelected] = useState(false)
@@ -1553,17 +1555,9 @@ export default function Page() {
     }
   }
 
-  const saveBlob = (blob: Blob, filename: string) => {
-    const blobUrl = window.URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-
-    anchor.href = blobUrl
-    anchor.download = filename
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-
-    window.setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000)
+  const previewDesign = (blob: Blob, filename: string) => {
+    setDesignFile(new File([blob], filename, { type: 'image/png' }))
+    setStatusMessage('')
   }
 
   const downloadZip = async (options: {
@@ -1894,7 +1888,7 @@ export default function Page() {
       }
 
       const baseName = sanitizeDownloadName(eventName || 'photobooth-poster')
-      saveBlob(blob, format === 'story' ? `${baseName}-instagram-story.png` : `${baseName}-poster-a3.png`)
+      previewDesign(blob, format === 'story' ? `${baseName}-instagram-story.png` : `${baseName}-poster-a3.png`)
       void fetch('/api/gallery-activity', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1904,7 +1898,6 @@ export default function Page() {
           itemCount: Math.min(activeDesignSelectedItems.length, maxTiles),
         }),
       })
-      setStatusMessage(format === 'story' ? t.gallery.storyReady : t.gallery.posterReady)
     } catch (error) {
       console.error('Poster creation failed', error)
       setStatusMessage(error instanceof Error ? error.message : t.gallery.loadError)
@@ -1984,8 +1977,7 @@ export default function Page() {
       }
 
       const baseName = sanitizeDownloadName(eventName || 'photostrip-story')
-      saveBlob(blob, `${baseName}-photostrip-story-5x15.png`)
-      setStatusMessage(t.gallery.photostripReady)
+      previewDesign(blob, `${baseName}-photostrip-story-5x15.png`)
     } catch (error) {
       console.error('Photostrip Story creation failed', error)
       setStatusMessage(error instanceof Error ? error.message : t.gallery.loadError)
@@ -3218,6 +3210,11 @@ export default function Page() {
         </div>
       ) : null}
 
+      {designFile && (
+        <DesignPreview file={designFile} locale={locale}
+          allowDownload={downloadEnabled} allowShare={shareEnabled}
+          onClose={() => setDesignFile(null)} />
+      )}
       <SiteFooter />
     </div>
   )

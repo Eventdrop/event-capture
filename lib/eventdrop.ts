@@ -37,7 +37,9 @@ export function formatTimestampSlug(date: Date) {
 }
 
 export function getRandomToken() {
-  return Math.random().toString(36).slice(2, 8)
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')
 }
 
 export function getFileExtension(file: File) {
